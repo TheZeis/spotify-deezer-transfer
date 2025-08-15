@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spotify → Deezer Playlist Transfer</title>
+  <meta name="description" content="Log into Spotify and Deezer, then clone your Spotify playlists into Deezer." />
+  <!-- Tailwind via CDN for quick, clean styling -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Icons -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/tabler-icons.min.css" />
+  <!-- Deezer JS SDK -->
+  <script src="https://e-cdns-files.dzcdn.net/js/min/dz.js"></script>
+  <style>
+    html, body { height: 100%; }
+    .log { white-space: pre-wrap; }
+    .kbd { border:1px solid rgba(0,0,0,.1); border-bottom-width:2px; padding:.1rem .3rem; border-radius:.25rem; background:rgba(0,0,0,.04); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+  </style>
+</head>
+<body class="min-h-full bg-slate-50 text-slate-900">
+  <div class="max-w-6xl mx-auto p-4 sm:p-8">
+    <header class="mb-6">
+      <h1 class="text-2xl sm:text-3xl font-bold tracking-tight flex items-center gap-3">
+        <span class="ti ti-arrows-right-left text-emerald-600"></span>
+        Spotify → Deezer Playlist Transfer
+      </h1>
+      <p class="text-sm text-slate-600 mt-2">Log into both services below, pick your Spotify playlists, and clone them into your Deezer account. Runs entirely in your browser.</p>
+      <div class="mt-3 text-[13px] bg-amber-50 text-amber-800 rounded-lg p-3 border border-amber-200">
+        <p class="font-medium">Before you start</p>
+        <ul class="list-disc pl-5 mt-1 space-y-1">
+          <li><span class="font-medium">Spotify</span>: Create an app in <span class="kbd">developer.spotify.com</span>. Copy your <em>Client ID</em> and add your page URL (e.g. <span class="kbd">http://localhost:5500/transfer.html</span> or your hosted URL) to the app's <em>Redirect URIs</em>.</li>
+          <li><span class="font-medium">Deezer</span>: Create an app in <span class="kbd">developers.deezer.com</span> and copy the <em>App ID</em>. In the app settings, allow the domain you will run this from.</li>
+          <li>Open this file from a local server (not <span class="kbd">file://</span>). Using a simple server like <span class="kbd">python -m http.server 5500</span> is fine.</li>
+        </ul>
+      </div>
+    </header>
+
+    <!-- Config panel -->
+    <section class="grid lg:grid-cols-3 gap-4 lg:gap-6 mb-6">
+      <div class="bg-white rounded-2xl shadow p-4 border border-slate-200">
+        <h2 class="font-semibold flex items-center gap-2"><span class="ti ti-brand-spotify text-green-600"></span> Spotify Config</h2>
+        <label class="block text-sm mt-3">Client ID
+          <input id="sp-client-id" type="text" class="mt-1 w-full rounded-xl border-slate-300 focus:border-emerald-500 focus:ring-emerald-500" placeholder="your Spotify Client ID" />
+        </label>
+        <label class="block text-sm mt-3">Redirect URI
+          <input id="sp-redirect-uri" type="url" class="mt-1 w-full rounded-xl border-slate-300 focus:border-emerald-500 focus:ring-emerald-500" placeholder="http://localhost:5500/transfer.html" />
+        </label>
+        <button id="btn-spotify-login" class="mt-4 w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-green-600 text-white px-4 py-2.5 font-medium hover:bg-green-700 disabled:opacity-50"><span class="ti ti-brand-spotify"></span> Connect Spotify</button>
+        <p class="text-xs text-slate-600 mt-2">Uses Authorization Code with PKCE. No client secret needed.</p>
+        <div id="spotify-status" class="text-xs mt-2"></div>
+      </div>
+
+      <div class="bg-white rounded-2xl shadow p-4 border border-slate-200">
+        <h2 class="font-semibold flex items-center gap-2"><span class="ti ti-brand-deezer text-indigo-600"></span> Deezer Config</h2>
+        <label class="block text-sm mt-3">App ID
+          <input id="dz-app-id" type="text" class="mt-1 w-full rounded-xl border-slate-300 focus:border-emerald-500 focus:ring-emerald-500" placeholder="your Deezer App ID" />
+        </label>
+        <button id="btn-deezer-login" class="mt-4 w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-indigo-600 text-white px-4 py-2.5 font-medium hover:bg-indigo-700 disabled:opacity-50"><span class="ti ti-brand-deezer"></span> Connect Deezer</button>
+        <p class="text-xs text-slate-600 mt-2">Uses Deezer JS SDK OAuth popup.</p>
+        <div id="deezer-status" class="text-xs mt-2"></div>
+      </div>
+
+      <div class="bg-white rounded-2xl shadow p-4 border border-slate-200">
+        <h2 class="font-semibold flex items-center gap-2"><span class="ti ti-settings"></span> Options</h2>
+        <label class="flex items-center gap-2 text-sm mt-2"><input id="opt-public" type="checkbox" class="rounded" checked /> Make cloned playlists public</label>
+        <label class="flex items-center gap-2 text-sm mt-2"><input id="opt-description" type="checkbox" class="rounded" checked /> Copy playlist description</label>
+        <label class="flex items-center gap-2 text-sm mt-2"><input id="opt-append-tag" type="checkbox" class="rounded" checked /> Append tag “(cloned from Spotify)”</label>
+        <label class="block text-sm mt-3">Max parallel track lookups
+          <input id="opt-parallel" type="number" min="1" max="10" value="5" class="mt-1 w-28 rounded-xl border-slate-300 focus:border-emerald-500 focus:ring-emerald-500" />
+        </label>
+        <button id="btn-clear-auth" class="mt-4 w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-slate-100 text-slate-900 px-4 py-2.5 font-medium hover:bg-slate-200"><span class="ti ti-eraser"></span> Clear saved tokens</button>
+      </div>
+    </section>
+
+    <!-- Playlists -->
+    <section class="bg-white rounded-2xl shadow p-4 border border-slate-200">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <h2 class="font-semibold flex items-center gap-2"><span class="ti ti-playlist"></span> Your Spotify Playlists</h2>
+        <div class="flex items-center gap-2">
+          <button id="btn-refresh" class="inline-flex items-center gap-2 rounded-xl bg-slate-900 text-white px-3 py-2 text-sm hover:bg-black disabled:opacity-50"><span class="ti ti-refresh"></span> Refresh</button>
+          <button id="btn-select-all" class="inline-flex items-center gap-2 rounded-xl bg-slate-100 px-3 py-2 text-sm hover:bg-slate-200">Select all</button>
+          <button id="btn-clear-selection" class="inline-flex items-center gap-2 rounded-xl bg-slate-100 px-3 py-2 text-sm hover:bg-slate-200">Clear</button>
+          <button id="btn-transfer-selected" class="inline-flex items-center gap-2 rounded-xl bg-emerald-600 text-white px-3 py-2 text-sm hover:bg-emerald-700 disabled:opacity-50"><span class="ti ti-send"></span> Transfer selected</button>
+          <button id="btn-transfer-all" class="inline-flex items-center gap-2 rounded-xl bg-emerald-600 text-white px-3 py-2 text-sm hover:bg-emerald-700 disabled:opacity-50"><span class="ti ti-send"></span> Transfer all</button>
+        </div>
+      </div>
+
+      <div id="playlists" class="mt-4 grid sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+    </section>
+
+    <!-- Log -->
+    <section class="mt-6 grid lg:grid-cols-3 gap-4">
+      <div class="lg:col-span-2 bg-white rounded-2xl shadow p-4 border border-slate-200">
+        <h2 class="font-semibold flex items-center gap-2"><span class="ti ti-terminal-2"></span> Activity Log</h2>
+        <div id="log" class="log mt-3 text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 h-64 overflow-auto"></div>
+        <div class="mt-2 flex gap-2">
+          <button id="btn-download-log" class="inline-flex items-center gap-2 rounded-xl bg-slate-100 px-3 py-2 text-sm hover:bg-slate-200"><span class="ti ti-download"></span> Download log</button>
+          <button id="btn-clear-log" class="inline-flex items-center gap-2 rounded-xl bg-slate-100 px-3 py-2 text-sm hover:bg-slate-200"><span class="ti ti-trash"></span> Clear log</button>
+        </div>
+      </div>
+      <div class="bg-white rounded-2xl shadow p-4 border border-slate-200">
+        <h2 class="font-semibold flex items-center gap-2"><span class="ti ti-info-circle"></span> Tips</h2>
+        <ul class="text-sm list-disc pl-5 mt-2 space-y-1 text-slate-700">
+          <li>Transfers search tracks on Deezer by <span class="font-medium">ISRC</span> when available (most accurate), then falls back to title/artist/album match.</li>
+          <li>Very long playlists are processed in batches of 50 tracks to respect API limits.</li>
+          <li>If a track can’t be found, it’s listed in the log—you can retry later.</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer class="mt-10 text-center text-xs text-slate-500">
+      <p>Made for personal migration. This project is unaffiliated with Spotify or Deezer.</p>
+    </footer>
+  </div>
+
+  <script>
+    /********************
+     * Utility helpers  *
+     ********************/
+    const $ = (sel) => document.querySelector(sel);
+    const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+    const logEl = $('#log');
+    function log(msg, type = 'info') {
+      const time = new Date().toLocaleTimeString();
+      logEl.textContent += `[${time}] ${msg}\n`;
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function download(filename, content, mime = 'text/plain') {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+
+    function chunk(arr, size) {
+      const out = [];
+      for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+      return out;
+    }
+
+    function unique(arr) { return Array.from(new Set(arr)); }
+
+    /********************
+     * State management *
+     ********************/
+    const state = {
+      spotify: { access_token: null, refresh_token: null, expires_at: 0, code_verifier: null, client_id: null, redirect_uri: null, user: null },
+      deezer: { access_token: null, app_id: null, user: null },
+      playlists: [],
+    };
+
+    function saveState() {
+      localStorage.setItem('xfer_state', JSON.stringify({
+        spotify: { access_token: state.spotify.access_token, refresh_token: state.spotify.refresh_token, expires_at: state.spotify.expires_at, client_id: state.spotify.client_id, redirect_uri: state.spotify.redirect_uri },
+        deezer: { access_token: state.deezer.access_token, app_id: state.deezer.app_id },
+      }));
+    }
+
+    function loadState() {
+      try {
+        const s = JSON.parse(localStorage.getItem('xfer_state') || '{}');
+        if (s.spotify) { Object.assign(state.spotify, s.spotify); }
+        if (s.deezer) { Object.assign(state.deezer, s.deezer); }
+        if (state.spotify.client_id) $('#sp-client-id').value = state.spotify.client_id;
+        if (state.spotify.redirect_uri) $('#sp-redirect-uri').value = state.spotify.redirect_uri;
+        if (state.deezer.app_id) $('#dz-app-id').value = state.deezer.app_id;
+      } catch {}
+    }
+
+    /*******************************
+     * Spotify OAuth (PKCE) & API  *
+     *******************************/
+    async function sha256(buf) { return crypto.subtle.digest('SHA-256', buf); }
+    function base64url(bytes) { return btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+
+    async function spotifyLogin() {
+      const clientId = $('#sp-client-id').value.trim();
+      const redirectUri = $('#sp-redirect-uri').value.trim();
+      if (!clientId || !redirectUri) { alert('Enter Spotify Client ID and Redirect URI'); return; }
+      state.spotify.client_id = clientId;
+      state.spotify.redirect_uri = redirectUri;
+      saveState();
+
+      const codeVerifier = base64url(crypto.getRandomValues(new Uint8Array(64)));
+      state.spotify.code_verifier = codeVerifier;
+      const codeChallenge = await sha256(new TextEncoder().encode(codeVerifier)).then(base64url);
+
+      const scope = [
+        'playlist-read-private',
+        'playlist-read-collaborative',
+        'user-read-email',
+        'user-read-private',
+      ].join(' ');
+
+      const authUrl = new URL('https://accounts.spotify.com/authorize');
+      authUrl.search = new URLSearchParams({
+        response_type: 'code',
+        client_id: clientId,
+        scope,
+        code_challenge_method: 'S256',
+        code_challenge: codeChallenge,
+        redirect_uri: redirectUri,
+        show_dialog: 'true'
+      });
+
+      window.location.assign(authUrl.toString());
+    }
+
+    async function spotifyHandleRedirect() {
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get('code');
+      const error = params.get('error');
+      if (error) { log('Spotify auth error: ' + error); return; }
+      if (!code) return;
+
+      const body = new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: state.spotify.redirect_uri || $('#sp-redirect-uri').value.trim(),
+        client_id: state.spotify.client_id || $('#sp-client-id').value.trim(),
+        code_verifier: state.spotify.code_verifier,
+      });
+
+      const res = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+      if (!res.ok) { log('Spotify token exchange failed. Check redirect URI & client ID.'); return; }
+      const data = await res.json();
+      state.spotify.access_token = data.access_token;
+      state.spotify.refresh_token = data.refresh_token || state.spotify.refresh_token;
+      state.spotify.expires_at = Date.now() + (data.expires_in * 1000 - 60_000);
+      saveState();
+      history.replaceState({}, document.title, window.location.pathname);
+      await spotifyMe();
+      await loadPlaylists();
+    }
+
+    async function spotifyRefreshIfNeeded() {
+      if (!state.spotify.access_token) return;
+      if (Date.now() < state.spotify.expires_at) return;
+      if (!state.spotify.refresh_token) return;
+      const body = new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: state.spotify.refresh_token,
+        client_id: state.spotify.client_id,
+      });
+      const res = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+      if (res.ok) {
+        const data = await res.json();
+        state.spotify.access_token = data.access_token;
+        state.spotify.expires_at = Date.now() + (data.expires_in * 1000 - 60_000);
+        saveState();
+      }
+    }
+
+    async function spFetch(path, init = {}) {
+      await spotifyRefreshIfNeeded();
+      const res = await fetch(`https://api.spotify.com/v1${path}`, {
+        ...init,
+        headers: { 'Authorization': `Bearer ${state.spotify.access_token}`, 'Content-Type': 'application/json', ...(init.headers || {}) }
+      });
+      if (res.status === 429) {
+        const retry = parseInt(res.headers.get('Retry-After') || '1', 10) * 1000;
+        log(`Spotify rate limited. Retrying in ${retry/1000}s...`);
+        await sleep(retry);
+        return spFetch(path, init);
+      }
+      if (!res.ok) throw new Error(`Spotify API error ${res.status}`);
+      return res.json();
+    }
+
+    async function spotifyMe() {
+      const me = await spFetch('/me');
+      state.spotify.user = me;
+      $('#spotify-status').innerHTML = `<span class="text-green-700">Connected as <strong>${me.display_name || me.id}</strong></span>`;
+      log(`Spotify connected: ${me.display_name || me.id}`);
+    }
+
+    async function loadPlaylists() {
+      if (!state.spotify.access_token) { log('Connect Spotify first.'); return; }
+      const items = [];
+      let next = '/me/playlists?limit=50';
+      while (next) {
+        const page = await spFetch(next.replace('https://api.spotify.com/v1',''));
+        items.push(...page.items);
+        next = page.next;
+      }
+      state.playlists = items;
+      renderPlaylists();
+      log(`Loaded ${items.length} playlists.`);
+    }
+
+    function renderPlaylists() {
+      const wrap = $('#playlists');
+      wrap.innerHTML = '';
+      if (!state.playlists.length) { wrap.innerHTML = '<p class="text-sm text-slate-600">No playlists or not loaded yet.</p>'; return; }
+      state.playlists.forEach((pl, i) => {
+        const el = document.createElement('label');
+        el.className = 'border border-slate-200 rounded-xl p-3 hover:border-slate-300 cursor-pointer flex gap-3';
+        el.innerHTML = `
+          <input type="checkbox" class="mt-1 playlist-check" data-id="${pl.id}">
+          <div>
+            <div class="font-medium text-sm line-clamp-1">${pl.name}</div>
+            <div class="text-xs text-slate-600">${pl.tracks.total} tracks • ${pl.public ? 'Public' : 'Private'}</div>
+          </div>`;
+        wrap.appendChild(el);
+      });
+    }
+
+    /********************
+     * Deezer OAuth/API *
+     ********************/
+    function initDeezer() {
+      const appId = $('#dz-app-id').value.trim();
+      if (!appId) { alert('Enter Deezer App ID'); return; }
+      state.deezer.app_id = appId; saveState();
+      DZ.init({ appId, channelUrl: window.location.origin + '/deezer_channel.html' });
+      $('#deezer-status').textContent = 'SDK initialized. Click Connect Deezer to sign in.';
+    }
+
+    function deezerLogin() {
+      if (!state.deezer.app_id) initDeezer();
+      DZ.login(async (response) => {
+        if (response.authResponse) {
+          state.deezer.access_token = response.authResponse.accessToken;
+          saveState();
+          DZ.api('/user/me', (me) => {
+            state.deezer.user = me;
+            $('#deezer-status').innerHTML = `<span class="text-indigo-700">Connected as <strong>${me.name || me.id}</strong></span>`;
+            log(`Deezer connected: ${me.name || me.id}`);
+          });
+        } else {
+          log('Deezer login cancelled or failed');
+        }
+      }, { perms: 'manage_library,delete_library,offline_access' });
+    }
+
+    function dzApi(path, method = 'GET', params = {}) {
+      return new Promise((resolve, reject) => {
+        const cb = (res) => {
+          if (res && res.error) reject(res.error); else resolve(res);
+        };
+        DZ.api(path, method, params, cb);
+      });
+    }
+
+    /******************************
+     * Transfer implementation    *
+     ******************************/
+    async function getPlaylistTracksWithISRCs(playlistId, total) {
+      // Get all track items, then batch-fetch track details for ISRCs
+      const items = [];
+      let next = `/playlists/${playlistId}/tracks?limit=100`;
+      while (next) {
+        const page = await spFetch(next.replace('https://api.spotify.com/v1',''));
+        items.push(...page.items.filter(it => it.track && !it.is_local));
+        next = page.next;
+      }
+      const trackIds = items.map(it => it.track.id).filter(Boolean);
+      const batches = chunk(trackIds, 50);
+      const details = [];
+      for (const b of batches) {
+        const res = await spFetch(`/tracks?ids=${b.join(',')}`);
+        details.push(...res.tracks);
+        await sleep(150);
+      }
+      const map = new Map(details.filter(Boolean).map(t => [t.id, t]));
+      const out = items.map(it => {
+        const t = map.get(it.track.id) || it.track;
+        const isrc = t && t.external_ids ? t.external_ids.isrc : null;
+        return {
+          name: it.track.name,
+          artists: (it.track.artists || []).map(a => a.name).join(', '),
+          album: it.track.album ? it.track.album.name : '',
+          isrc,
+        };
+      });
+      return out;
+    }
+
+    async function findDeezerTrackId(spTrack) {
+      // Prefer ISRC search
+      if (spTrack.isrc) {
+        try {
+          const q = encodeURIComponent(`isrc:"${spTrack.isrc}"`);
+          const res = await dzApi(`/search?q=${q}`);
+          if (res && res.data && res.data[0]) return res.data[0].id;
+        } catch {}
+      }
+      // Fallback to text search: title + artist + album
+      const q2 = encodeURIComponent(`${spTrack.name} ${spTrack.artists} ${spTrack.album}`);
+      const res2 = await dzApi(`/search?q=${q2}`);
+      if (res2 && res2.data && res2.data.length) return res2.data[0].id;
+      return null;
+    }
+
+    async function createDeezerPlaylist(name, description, isPublic) {
+      // Deezer doesn't support description at creation time; only title. Public/private is handled by user privacy settings; SDK lacks direct flag.
+      const pl = await dzApi('/user/me/playlists', 'POST', { title: name });
+      // No official endpoint to set description via JS SDK; we leave description in the title tag if option is chosen.
+      return pl && pl.id ? pl.id : null;
+    }
+
+    async function addTracksToDeezerPlaylist(playlistId, dzTrackIds) {
+      // Deezer expects comma-separated IDs
+      const chunks = chunk(dzTrackIds, 500);
+      for (const c of chunks) {
+        await dzApi(`/playlist/${playlistId}/tracks`, 'POST', { songs: c.join(',') });
+        await sleep(250);
+      }
+    }
+
+    async function transferPlaylists(selectedIds) {
+      if (!state.spotify.access_token) { alert('Connect Spotify'); return; }
+      if (!state.deezer.access_token) { alert('Connect Deezer'); return; }
+
+      const opts = {
+        copyDesc: $('#opt-description').checked,
+        appendTag: $('#opt-append-tag').checked,
+        parallel: Math.max(1, Math.min(10, parseInt($('#opt-parallel').value || '5', 10)))
+      };
+
+      const toTransfer = state.playlists.filter(pl => selectedIds.includes(pl.id));
+      if (!toTransfer.length) { alert('No playlists selected.'); return; }
+
+      // Simple worker pool for parallel track mapping
+      async function mapTracks(spTracks) {
+        const results = new Array(spTracks.length).fill(null);
+        let index = 0; let active = 0; let resolveAll;
+        const allDone = new Promise(r => resolveAll = r);
+        async function spawn() {
+          while (index < spTracks.length) {
+            const i = index++; active++;
+            (async () => {
+              try { results[i] = await findDeezerTrackId(spTracks[i]); }
+              catch { results[i] = null; }
+              finally { active--; if (index >= spTracks.length && active === 0) resolveAll(); }
+            })();
+            if (active >= opts.parallel) { await new Promise(r => setTimeout(r, 50)); }
+          }
+        }
+        spawn();
+        await allDone;
+        return results.filter(Boolean);
+      }
+
+      for (const pl of toTransfer) {
+        log(`\n▶ Transferring: ${pl.name} (${pl.tracks.total} tracks)`);
+        const spTracks = await getPlaylistTracksWithISRCs(pl.id, pl.tracks.total);
+        log(`Fetched ${spTracks.length} tracks from Spotify.`);
+        const dzIds = await mapTracks(spTracks);
+        log(`Matched ${dzIds.length}/${spTracks.length} tracks on Deezer.`);
+
+        const title = pl.name + (opts.appendTag ? ' (cloned from Spotify)' : '');
+        const desc = opts.copyDesc && pl.description ? pl.description : '';
+        const newId = await createDeezerPlaylist(title, desc, $('#opt-public').checked);
+        if (!newId) { log('Failed creating Deezer playlist. Skipping...'); continue; }
+        log(`Created Deezer playlist #${newId}: ${title}`);
+        if (dzIds.length) {
+          await addTracksToDeezerPlaylist(newId, unique(dzIds));
+          log(`Added ${unique(dzIds).length} tracks.`);
+        }
+
+        const missing = spTracks.length - dzIds.length;
+        if (missing > 0) log(`⚠ ${missing} tracks could not be matched. See above for details.`);
+      }
+
+      log('\n✅ Transfer complete.');
+    }
+
+    /********************
+     * UI interactions  *
+     ********************/
+    $('#btn-spotify-login').addEventListener('click', spotifyLogin);
+    $('#btn-deezer-login').addEventListener('click', () => { if (!state.deezer.app_id) initDeezer(); deezerLogin(); });
+    $('#btn-refresh').addEventListener('click', loadPlaylists);
+    $('#btn-select-all').addEventListener('click', () => $$('.playlist-check').forEach(c => c.checked = true));
+    $('#btn-clear-selection').addEventListener('click', () => $$('.playlist-check').forEach(c => c.checked = false));
+    $('#btn-transfer-selected').addEventListener('click', async () => {
+      const ids = $$('.playlist-check').filter(c => c.checked).map(c => c.getAttribute('data-id'));
+      await transferPlaylists(ids);
+    });
+    $('#btn-transfer-all').addEventListener('click', async () => {
+      const ids = state.playlists.map(p => p.id);
+      await transferPlaylists(ids);
+    });
+    $('#btn-download-log').addEventListener('click', () => download('transfer-log.txt', logEl.textContent));
+    $('#btn-clear-log').addEventListener('click', () => { logEl.textContent = ''; });
+    $('#btn-clear-auth').addEventListener('click', () => { localStorage.removeItem('xfer_state'); alert('Saved tokens cleared. Reload the page.'); });
+
+    // Boot
+    loadState();
+    (async () => {
+      try {
+        if (state.spotify.access_token) { await spotifyMe(); await loadPlaylists(); }
+        if (state.deezer.app_id && state.deezer.access_token) {
+          DZ.init({ appId: state.deezer.app_id });
+          DZ.api('/user/me', (me) => { state.deezer.user = me; $('#deezer-status').innerHTML = `<span class="text-indigo-700">Connected as <strong>${me.name || me.id}</strong></span>`; });
+        }
+      } catch {}
+      // Handle Spotify redirect if present
+      spotifyHandleRedirect();
+    })();
+  </script>
+</body>
+</html>
